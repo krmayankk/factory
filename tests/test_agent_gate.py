@@ -37,6 +37,18 @@ class Gate(unittest.TestCase):
         for n in ("", "0", "abc", "3; rm -rf /", "12345678"):
             self.assertFalse(decide(CFG, "workflow_dispatch", "owner", "", "", n)[0], n)
 
+    def test_pr_comments_only_on_the_agents_or_owners_pull_requests(self):
+        self.assertTrue(decide(CFG, "issue_comment", "owner", "", "@claude fix", "7",
+                               is_pr=True, pr_author="claude[bot]")[0])
+        self.assertTrue(decide(CFG, "issue_comment", "owner", "", "@claude fix", "7",
+                               is_pr=True, pr_author="owner")[0])
+        for author in ("stranger", "dependabot[bot]", ""):
+            self.assertFalse(decide(CFG, "issue_comment", "owner", "", "@claude fix", "7",
+                                    is_pr=True, pr_author=author)[0], author)
+        # On a plain issue the author does not matter: no pull request code is run.
+        self.assertTrue(decide(CFG, "issue_comment", "owner", "", "@claude go", "7",
+                               is_pr=False, pr_author="stranger")[0])
+
     def test_other_events_never_start_it(self):
         self.assertFalse(decide(CFG, "pull_request", "owner", "agent:build", "@claude", "3")[0])
 

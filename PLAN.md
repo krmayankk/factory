@@ -263,7 +263,8 @@ merge → play the preview → merge.**
   guarded repo with the issue open, so the build can be started by hand.
 - **Gate (S7).** A project's `agent.yml` first runs `.factory/agent_gate.py`: only the owner
   and the factory bot named in `.factory/agent.json` can start it, and only by the label, an
-  `@claude` comment, or a manual run. Event text reaches it through environment variables,
+  `@claude` comment (on a pull request only if the agent or the owner wrote it, because the
+  agent runs that pull request's code), or a manual run. Event text reaches it through environment variables,
   never a shell.
 - **Run (S2, S3, S6).** The Claude GitHub Action, on the owner's Claude plan, pushes as the
   Claude GitHub App, which the `only admin merges` ruleset keeps from merging. One run per

@@ -267,7 +267,7 @@ merge → play the preview → merge.**
   never a shell.
 - **Run (S2, S3, S6).** The Claude GitHub Action, on the owner's Claude plan, pushes as the
   Claude GitHub App, which the `only admin merges` ruleset keeps from merging. One run per
-  repository at a time, 60 minutes and 120 turns at most, an explicit tool allowlist with
+  repository at a time, 30 minutes and 60 turns at most, an explicit tool allowlist with
   `gh pr merge`, `gh api`, `gh secret` and force pushes denied.
 - **Limit.** The Claude GitHub App cannot change files under `.github/workflows`, so the agent
   writes any workflow it needs to `proposed-workflows/` and says so in its PR; the owner moves

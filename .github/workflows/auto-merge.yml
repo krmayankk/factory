@@ -49,6 +49,8 @@ jobs:
           ADMIN_TOKEN: ${{ steps.token.outputs.token }}
           OWNER: ${{ vars.PROJECTS_OWNER }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
+          # Optional: the App's numeric id. Without it the App's token looks itself up.
+          APP_ID: ${{ vars.FACTORY_APP_ID }}
         run: python3 scripts/automerge.py rules --owner "$OWNER" --app-slug "$APP_SLUG"
 
   look:

@@ -116,6 +116,7 @@ jobs end within 6 hours and accept no inbound connections.
 |---|---|---|
 | **F0** | This plan, reviewed | $0 |
 | **F1** | Ideas as PRs (schema + five required sections; `make idea`, `make check-idea`), repo template, all-or-nothing repo creation via a GitHub App, branch protection as code; then a TLA+ model of repo creation checked on every PR | $0 |
+| **F1.7–F1.8** | Toolkit parts in the template (`job`, `store`, `blob`, `queue`, `llm`, `publish`, `inbox`); `merge: auto \| manual` per idea | $0 |
 | **F2** | AWS guardrail baseline: OIDC provider, budget + budget action, role factory with a permissions boundary, reaper | ~$0 (IAM and OIDC are free; the first two action-enabled budgets are free) |
 | **F3** | First project onboarded: `gpu-inference` live runs via `live` workflows | per approved run |
 | **F4** | Evidence pipeline: Playwright screenshots/video on PRs, per-PR previews for web projects | $0 |
@@ -127,8 +128,10 @@ jobs end within 6 hours and accept no inbound connections.
   after F3.
 - *OpenClaw as an always-on runtime* — requires an always-on host, contrary to the goal;
   revisit when proactive agents are needed (sentinel PLAN, runtime framing).
-- *Merge without a human* — requires sentinel's autonomous merge gate (sentinel v0.7.5)
-  with a measured operating point. Until then gate #1 stays human.
+- *Merge without a human, for projects that can spend* — requires sentinel's autonomous
+  merge gate (sentinel v0.7.5) with a measured operating point. `cloud: none` projects
+  get `merge: auto` earlier (F1.8), guarded by a path rule instead of judgment. Gate #1
+  stays human in every mode.
 - *Separate sandbox AWS account under Organizations* — stronger isolation via SCPs;
   deferred until credits/billing across accounts is confirmed. F2 gets most of the
   benefit inside one account.
@@ -263,7 +266,7 @@ confused agent, or injected text steering an agent. Each rule below holds agains
 | # | Rule | Enforced by | Verified by |
 |---|---|---|---|
 | S1 | No dollar is spent without the owner's approval | cloud credentials exist only via OIDC into the `live` environment (owner is required reviewer); no keys anywhere | TLA+ over every actor → credential path; IAM Access Analyzer on the boundary (F2) |
-| S2 | Only the owner merges to `main` | `main` + `only admin merges` rulesets; the build agent authenticates as its own App, not as the owner | empirical: an agent attempts to merge its own PR and must be refused — run on every template change |
+| S2 | Only the owner merges to `main` — except, in a `merge: auto` project, an agent pull request that passed every check and touches no workflow or guardrail file (see "Merge modes") | `main` + `only admin merges` rulesets; the build agent authenticates as its own App, not as the owner; the merger runs from `factory` and checks the changed paths itself | empirical, on every template change: an agent attempts to merge its own PR and must be refused; an `auto` PR that touches `.github/` must be left for the owner |
 | S3 | No secret is reachable by unmerged code | agent credentials live in an `agent` environment restricted to `main` — never org- or repo-wide secrets; policy lint rejects workflows reading secrets outside an environment | lint + reconciler audit |
 | S4 | No project is ever unguarded | all-or-nothing creation; reconciler archives any unguarded repo, including ones created outside the factory | failure-injection tests; TLA+ of creation + reconciler |
 | S5 | Nothing is deleted | factory code archives, never deletes (lint bans delete calls); org setting: members cannot delete repositories; 90-day owner restore as the net | lint; reconciler reports any repo count drop |
@@ -278,6 +281,85 @@ pull requests only, for everything after) — each job holding only what it need
 
 **Formal verification gates F2.** No AWS automation ships until S1, S4 and the F2
 boundary rules are model-checked or proved.
+
+## Next: a toolkit, and fewer merges (proposed 2026-12-22)
+
+**What changes for the owner.** Today each idea re-invents the same plumbing, and every
+agent PR waits for a merge.
+
+| | Today | With this phase |
+|---|---|---|
+| Writing an idea | describe the workflows, the storage and the credentials by hand (`bookmark-digest` spends half its length on this) | name the parts: "`job` every 6h, `llm`, `publish`" |
+| After the idea merges | open a session per project and ask it to build | the build starts by itself (F1.2) from parts that already work |
+| Each agent PR | you merge it | merges itself when the checks pass; you merge only changes to workflows and guardrails |
+| What you touch | idea merge, every PR, every spend approval | idea merge, the result link, every spend approval |
+| Security review per project | each idea argues its own credential split | argued once, in the toolkit; projects inherit it |
+
+It does **not** give an always-on server, request/response APIs on Actions, or free GPU
+on Actions. Those stay on the cost ladder below.
+
+### The toolkit (F1.7)
+
+Seven parts, shipped in `template/` as reusable workflows and stdlib-Python scripts, so
+every new repository has them from its first commit. An idea names the parts it needs;
+creation wires only those.
+
+| Part | What it gives a project | Built on | Known limit |
+|---|---|---|---|
+| `job` | run code on a schedule or on demand | Actions `schedule` / `workflow_dispatch` | 6 h a run; schedules run late under load; a schedule stops after 60 days without repository activity (the status page run keeps it alive) |
+| `store` | small JSON state, read back by the next run and by the page | a `data` branch | about 1 GB a repository; one writer at a time (concurrency group) |
+| `blob` | large files: audio, datasets, model outputs | Releases | about 2 GB a file |
+| `queue` | work handed from one job to the next as files, never as commands | `queue/` on the `data` branch | GitHub API rate limits |
+| `llm` | Claude on the owner's subscription: files in, files out, no tools, no other secret in the job | Claude Code action, token in the `agent` environment | shares the plan's usage limits with interactive sessions (S6) |
+| `publish` | the result as a page, feed or JSON endpoint | Pages | static; 1 GB site |
+| `inbox` | input from the phone without a server | an issue form; `issues` event filtered to the owner (S7) | needs a GitHub login — owner-only by design |
+
+Rules the toolkit keeps so projects don't have to:
+
+- **One credential per job.** A job that reads the web holds no AI token; the `llm` job
+  holds only the AI token; the job that writes holds only `GITHUB_TOKEN`. Jobs pass
+  files. Text from outside can therefore never run anything or reach a secret.
+- **Extract, don't invent.** A part enters the template only after a second project
+  needs it. `bookmark-digest` is built first as written; `job`, `store` and `llm` are
+  lifted out of it when `ticker-radar` needs them.
+- **Own-project use only.** Parts run a repository's own jobs on its own allowance. No
+  part tunnels traffic into a runner or spreads load across accounts. The toolkit is
+  published under the repository's license; how it is used is each user's agreement
+  with GitHub.
+
+Not on Actions, by design: request-time logic goes to one Cloudflare Worker on the free
+tier (holding a token that can only dispatch named workflows); GPU goes to the tiers
+below, behind gate #2.
+
+| GPU need | Tier | Cost |
+|---|---|---|
+| Whisper-size models | the runner's CPU | free |
+| Occasional training or batch inference | a Kaggle notebook started from a `job` | free, weekly quota, queued |
+| Anything with a deadline | pay-per-second rental (Modal, RunPod, Vast.ai), auto-teardown | per second, gate #2, counted against `monthly_cap_usd` |
+
+### Merge modes (F1.8)
+
+An idea declares `merge: auto` or `merge: manual`. `manual` is today's behavior. `auto`
+is allowed only when `cloud: none`, and is the default for those projects.
+
+In an `auto` project a pull request merges without the owner when **all** hold:
+
+1. it was opened by the build agent, in a repository the factory created;
+2. CI is green on the head commit, and sentinel has no blocking finding;
+3. it changes nothing under `.github/`, no guardrail file (`CLAUDE.md`, rulesets,
+   budget tags), and no file the toolkit owns.
+
+Anything else waits for the owner, exactly as now. The merger is a scheduled workflow in
+`factory`, not in the project, so project code cannot change what merges it. It
+authenticates as a third App (**merger**: pull requests and contents only) that the
+`only admin merges` ruleset names as a bypass actor.
+
+Why this is safe before sentinel's merge gate is measured: in a `cloud: none` project the
+only path from code to a secret is a workflow file, and condition 3 keeps those with the
+owner. What an `auto` merge can do at worst is break a page, which a revert undoes.
+Sentinel's judgment improves quality here; the path rule is the guard.
+
+Gate #1 (the idea merge) and gate #2 (spend) do not change in either mode.
 
 ## Beyond pages: real apps to production on a minimum budget
 

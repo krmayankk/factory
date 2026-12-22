@@ -347,7 +347,7 @@ below, behind gate #2.
 | GPU need | Tier | Cost |
 |---|---|---|
 | Whisper-size models | the runner's CPU | free |
-| Occasional training or batch inference | a Kaggle notebook started from a `job` | free, weekly quota, queued |
+| Occasional training or batch inference | a Kaggle notebook started from a workflow | free, weekly quota, queued |
 | Anything with a deadline | pay-per-second rental (Modal, RunPod, Vast.ai), auto-teardown | per second, gate #2, counted against `monthly_cap_usd` |
 
 ### Merge modes (F1.8)

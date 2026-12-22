@@ -3,6 +3,7 @@ name: sky-hoppers          # becomes the repo name: 3-40 chars, [a-z0-9-]
 visibility: public         # public (private needs the org on Team — see PLAN.md)
 cloud: none                # none | aws
 monthly_cap_usd: 0         # 0 when cloud: none; never above the account cap
+merge: auto                # auto (cloud: none only) | manual — who merges pull requests
 ---
 
 ## Problem

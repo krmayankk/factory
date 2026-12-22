@@ -116,7 +116,7 @@ jobs end within 6 hours and accept no inbound connections.
 |---|---|---|
 | **F0** | This plan, reviewed | $0 |
 | **F1** | Ideas as PRs (schema + five required sections; `make idea`, `make check-idea`), repo template, all-or-nothing repo creation via a GitHub App, branch protection as code; then a TLA+ model of repo creation checked on every PR | $0 |
-| **F1.7–F1.8** | Toolkit parts in the template (`job`, `store`, `blob`, `queue`, `llm`, `publish`, `inbox`); `merge: auto \| manual` per idea | $0 |
+| **F1.7–F1.8** | Toolkit parts lifted from the built projects into the template (`llm`, `notify`, `publish`, `preflight`, `policy`); `merge: auto \| manual` per idea | $0 |
 | **F2** | AWS guardrail baseline: OIDC provider, budget + budget action, role factory with a permissions boundary, reaper | ~$0 (IAM and OIDC are free; the first two action-enabled budgets are free) |
 | **F3** | First project onboarded: `gpu-inference` live runs via `live` workflows | per approved run |
 | **F4** | Evidence pipeline: Playwright screenshots/video on PRs, per-PR previews for web projects | $0 |
@@ -289,7 +289,7 @@ agent PR waits for a merge.
 
 | | Today | With this phase |
 |---|---|---|
-| Writing an idea | describe the workflows, the storage and the credentials by hand (`bookmark-digest` spends half its length on this) | name the parts: "`job` every 6h, `llm`, `publish`" |
+| Writing an idea | describe the workflows, the storage and the credentials by hand (`bookmark-digest` spends half its length on this) | name the parts: "every 6h, `llm`, `notify`, `publish`" |
 | After the idea merges | open a session per project and ask it to build | the build starts by itself (F1.2) from parts that already work |
 | Each agent PR | you merge it | merges itself when the checks pass; you merge only changes to workflows and guardrails |
 | What you touch | idea merge, every PR, every spend approval | idea merge, the result link, every spend approval |
@@ -300,28 +300,41 @@ on Actions. Those stay on the cost ladder below.
 
 ### The toolkit (F1.7)
 
-Seven parts, shipped in `template/` as reusable workflows and stdlib-Python scripts, so
+Parts are shipped in `template/` as reusable workflows and stdlib-Python scripts, so
 every new repository has them from its first commit. An idea names the parts it needs;
 creation wires only those.
 
-| Part | What it gives a project | Built on | Known limit |
+**Lift first — already written and working in a project (checked 2026-12-22):**
+
+| Part | What it gives a project | Where it exists today | What lifting it saves |
 |---|---|---|---|
-| `job` | run code on a schedule or on demand | Actions `schedule` / `workflow_dispatch` | 6 h a run; schedules run late under load; a schedule stops after 60 days without repository activity (the status page run keeps it alive) |
-| `store` | small JSON state, read back by the next run and by the page | a `data` branch | about 1 GB a repository; one writer at a time (concurrency group) |
+| `llm` | Claude on the owner's subscription: files in, files out, no shell, no web, no other secret in the job | `bookmark-digest` `digest.yml`, job `think` (about 60 lines; took three pull requests to get right) | the next AI project gets it in one `uses:` line instead of repeating that debugging |
+| `notify` | tell the owner by email, with no mail service: open an issue, close the previous one | both: `bookmark-digest` `bd/render.py`, `ticker-radar` `digest.yml` | written twice already |
+| `publish` | fetch data, then deploy a page, on push and on a schedule | `ticker-radar` `pages.yml`; the template's `pages.yml` has the deploy half only | scheduled data refresh by default |
+| `preflight` | fail fast, by name, when an environment's secrets are missing | `bookmark-digest` `digest.yml`, pasted twice | one step |
+| `policy` | workflow lint (pinned actions, explicit permissions) | `.factory/check_workflows.py`, identical copy in both projects | one copy, updated from the factory |
+
+**Not built until a project needs it** — no project uses these yet, so they are designs,
+not deliverables:
+
+| Part | What it would give | Built on | Known limit |
+|---|---|---|---|
+| `store` | small JSON state kept between runs | today each project improvises: `bookmark-digest` keeps encrypted state in the Actions cache, `ticker-radar` re-reads its last published page. A `data` branch if a third pattern appears | about 1 GB a repository; one writer at a time |
 | `blob` | large files: audio, datasets, model outputs | Releases | about 2 GB a file |
-| `queue` | work handed from one job to the next as files, never as commands | `queue/` on the `data` branch | GitHub API rate limits |
-| `llm` | Claude on the owner's subscription: files in, files out, no tools, no other secret in the job | Claude Code action, token in the `agent` environment | shares the plan's usage limits with interactive sessions (S6) |
-| `publish` | the result as a page, feed or JSON endpoint | Pages | static; 1 GB site |
+| `queue` | work handed between runs as files | files on the `data` branch | GitHub API rate limits |
 | `inbox` | input from the phone without a server | an issue form; `issues` event filtered to the owner (S7) | needs a GitHub login — owner-only by design |
+
+Scheduling needs no part: `schedule` and `workflow_dispatch` are one line each. Known
+limits: 6 h a run; schedules run late under load; a schedule stops after 60 days without
+repository activity.
 
 Rules the toolkit keeps so projects don't have to:
 
 - **One credential per job.** A job that reads the web holds no AI token; the `llm` job
   holds only the AI token; the job that writes holds only `GITHUB_TOKEN`. Jobs pass
   files. Text from outside can therefore never run anything or reach a secret.
-- **Extract, don't invent.** A part enters the template only after a second project
-  needs it. `bookmark-digest` is built first as written; `job`, `store` and `llm` are
-  lifted out of it when `ticker-radar` needs them.
+- **Extract, don't invent.** A part enters the template only after a project has it
+  working. The first table is that list; the second waits.
 - **Own-project use only.** Parts run a repository's own jobs on its own allowance. No
   part tunnels traffic into a runner or spreads load across accounts. The toolkit is
   published under the repository's license; how it is used is each user's agreement
@@ -334,7 +347,7 @@ below, behind gate #2.
 | GPU need | Tier | Cost |
 |---|---|---|
 | Whisper-size models | the runner's CPU | free |
-| Occasional training or batch inference | a Kaggle notebook started from a `job` | free, weekly quota, queued |
+| Occasional training or batch inference | a Kaggle notebook started from a workflow | free, weekly quota, queued |
 | Anything with a deadline | pay-per-second rental (Modal, RunPod, Vast.ai), auto-teardown | per second, gate #2, counted against `monthly_cap_usd` |
 
 ### Merge modes (F1.8)

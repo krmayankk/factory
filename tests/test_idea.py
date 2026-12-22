@@ -102,6 +102,26 @@ class ValidateIdea(unittest.TestCase):
         self.assertTrue(any("duplicate" in e for e in self.errors(GOOD + "\nname: other")))
         self.assertTrue(any("nested" in e for e in self.errors(GOOD + "\n  sub: x")))
 
+    def test_merge_mode(self):
+        self.assertEqual(self.errors(GOOD + "\nmerge: auto"), [])
+        self.assertEqual(self.errors(GOOD + "\nmerge: manual"), [])
+        self.assertTrue(any("auto or manual" in e for e in self.errors(GOOD + "\nmerge: yes")))
+
+    def test_merge_auto_refused_for_a_project_that_can_spend(self):
+        front = GOOD.replace("cloud: none", "cloud: aws").replace("_usd: 0", "_usd: 5")
+        errs = self.errors(front + "\nmerge: auto")
+        self.assertTrue(any("merge: auto needs cloud: none" in e for e in errs), errs)
+        self.assertEqual(self.errors(front + "\nmerge: manual"), [])
+
+    def test_merge_absent_means_manual(self):
+        p = write(self.dir, "spot-price-tracker.md", GOOD)
+        orig = idea.load_config
+        idea.load_config = lambda: CFG
+        try:
+            self.assertEqual(idea.field(p, "merge"), "manual")
+        finally:
+            idea.load_config = orig
+
     def test_missing_section_rejected(self):
         body = BODY.replace("## Kill criteria", "## Notes")
         self.assertTrue(any("missing section '## Kill criteria'" in e

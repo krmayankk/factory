@@ -6,6 +6,11 @@ and environment gates; this file explains them so agents work with them, not aro
 ## How changes land
 - Every change is a pull request to `main`. Direct pushes and force pushes are blocked.
 - The `checks` job must pass. Keep PRs small: one idea per PR.
+- Who merges depends on the project's merge mode (factory PLAN.md, "Merge modes"). In
+  auto mode a green PR merges by itself within about ten minutes, unless it touches
+  `.github/`, `.factory/`, `proposed-workflows/` or this file — those wait for the
+  owner. Keep such changes in their own PR so the rest is not held up. Never merge
+  yourself in either mode.
 - Never add a long-lived credential, token or key to the repository. Secret scanning
   push protection rejects the commit; do not work around it.
 

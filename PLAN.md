@@ -266,7 +266,7 @@ confused agent, or injected text steering an agent. Each rule below holds agains
 | # | Rule | Enforced by | Verified by |
 |---|---|---|---|
 | S1 | No dollar is spent without the owner's approval | cloud credentials exist only via OIDC into the `live` environment (owner is required reviewer); no keys anywhere | TLA+ over every actor → credential path; IAM Access Analyzer on the boundary (F2) |
-| S2 | Only the owner merges to `main` — except, in a `merge: auto` project, an agent pull request that passed every check and touches no workflow or guardrail file (see "Merge modes") | `main` + `only admin merges` rulesets; the build agent authenticates as its own App, not as the owner; the merger runs from `factory` and checks the changed paths itself | empirical, on every template change: an agent attempts to merge its own PR and must be refused; an `auto` PR that touches `.github/` must be left for the owner |
+| S2 | Only the owner merges to `main` — except, in a `merge: auto` project, a pull request that passed every rule in "Merge modes" | `main` + `only admin merges` rulesets; the build agent authenticates as its own App, not as the owner; the merger runs from `factory`, checks the changed paths itself, and its App is on the bypass list only while the project is in auto mode | `tests/test_automerge.py`: a pull request touching `.github/`, from a stranger or a fork, or with a red check is left for the owner; a project with a secrets environment is skipped. Empirical, on every template change: an agent attempts to merge its own PR and must be refused |
 | S3 | No secret is reachable by unmerged code | agent credentials live in an `agent` environment restricted to `main` — never org- or repo-wide secrets; policy lint rejects workflows reading secrets outside an environment | lint + reconciler audit |
 | S4 | No project is ever unguarded | all-or-nothing creation; reconciler archives any unguarded repo, including ones created outside the factory | failure-injection tests; TLA+ of creation + reconciler |
 | S5 | Nothing is deleted | factory code archives, never deletes (lint bans delete calls); org setting: members cannot delete repositories; 90-day owner restore as the net | lint; reconciler reports any repo count drop |
@@ -291,7 +291,7 @@ agent PR waits for a merge.
 |---|---|---|
 | Writing an idea | describe the workflows, the storage and the credentials by hand (`bookmark-digest` spends half its length on this) | name the parts: "every 6h, `llm`, `notify`, `publish`" |
 | After the idea merges | open a session per project and ask it to build | the build starts by itself (F1.2) from parts that already work |
-| Each agent PR | you merge it | merges itself when the checks pass; you merge only changes to workflows and guardrails |
+| Each PR, the agent's or your sessions' | you merge it | merges itself when the checks pass; you merge only changes to workflows and guardrails |
 | What you touch | idea merge, every PR, every spend approval | idea merge, the result link, every spend approval |
 | Security review per project | each idea argues its own credential split | argued once, in the toolkit; projects inherit it |
 
@@ -350,27 +350,55 @@ below, behind gate #2.
 | Occasional training or batch inference | a Kaggle notebook started from a workflow | free, weekly quota, queued |
 | Anything with a deadline | pay-per-second rental (Modal, RunPod, Vast.ai), auto-teardown | per second, gate #2, counted against `monthly_cap_usd` |
 
-### Merge modes (F1.8)
+### Merge modes (F1.8) — built 2026-12-22
 
-An idea declares `merge: auto` or `merge: manual`. `manual` is today's behavior. `auto`
-is allowed only when `cloud: none`, and is the default for those projects.
+An idea may declare `merge: auto` or `merge: manual`. New ideas get `auto` from the
+template; an idea without the key is `manual`, so projects created before this keep the
+owner merging everything. `auto` is refused unless `cloud: none`. The key is read from
+`main` on every run, so editing it in a merged idea switches the project.
 
-In an `auto` project a pull request merges without the owner when **all** hold:
+**A project is in auto mode** when its idea says so **and** its only environments are
+`github-pages` and `agent`. Code merged to `main` runs inside the project's workflows,
+with whatever secrets those jobs hold; a project with any other environment (for example
+`bookmark-digest`'s `x`) therefore stays manual whatever its idea says.
 
-1. it was opened by the build agent, in a repository the factory created;
-2. CI is green on the head commit, and sentinel has no blocking finding;
-3. it changes nothing under `.github/`, no guardrail file (`CLAUDE.md`, rulesets,
-   budget tags), and no file the toolkit owns.
+**In an auto project a pull request merges without the owner when all hold:**
 
-Anything else waits for the owner, exactly as now. The merger is a scheduled workflow in
-`factory`, not in the project, so project code cannot change what merges it. It
-authenticates as a third App (**merger**: pull requests and contents only) that the
-`only admin merges` ruleset names as a bypass actor.
+1. it targets `main` from a branch of the same repository and is not a draft;
+2. it was opened by the build agent or by the owner (the owner's own Claude sessions
+   open pull requests as the owner — most pull requests come from there);
+3. it does not carry the `hold` label;
+4. it changes nothing under `.github/`, `.factory/` or `proposed-workflows/`, and not
+   `CLAUDE.md`;
+5. the `checks` job passed on its head commit, no other check failed or is still
+   running, and no review asks for changes (this is where sentinel blocks).
 
-Why this is safe before sentinel's merge gate is measured: in a `cloud: none` project the
-only path from code to a secret is a workflow file, and condition 3 keeps those with the
-owner. What an `auto` merge can do at worst is break a page, which a revert undoes.
-Sentinel's judgment improves quality here; the path rule is the guard.
+Anything else waits for the owner, exactly as now.
+
+**How it runs.** `.github/workflows/auto-merge.yml` in `factory` — never in the project,
+so project code cannot change what merges it:
+
+| Job | When | Holds | Does |
+|---|---|---|---|
+| `look` | every 10 minutes | nothing | reads public data; lists the pull requests that qualify |
+| `merge` | only when `look` found one | a one-hour App token limited to *Contents: write* | checks every rule again, then merges with the commit it checked (GitHub refuses if the branch moved) |
+| `rules` | when an idea changes, and daily | a one-hour App token limited to *Administration: write* | adds the factory App to the project's `only admin merges` bypass list (pull requests only) iff the project is in auto mode; removes it otherwise |
+
+The `main is protected` ruleset has no bypass, so GitHub itself still requires a pull
+request and a green `checks` for every merge, the merger's included. One App, with a
+token cut down per job, replaces the separate merger App first sketched here: same
+least privilege, no second key to guard.
+
+**What auto mode can cost.** An agent's mistake reaches `main` unread. In an auto
+project `main` can publish a page and open issues in its own repository, nothing else,
+and a revert undoes it. It cannot reach a secret (rule 4 and the environment rule) or
+spend (gate #2, and `cloud: none`).
+
+**Not yet proven live.** The rules are unit-tested and the script was run end to end
+against a stand-in for GitHub. Two things can only be confirmed on the first real auto
+project: that GitHub accepts the App as a pull-request bypass actor for the merge call,
+and that this repository's token can read a project's environments. If either fails the
+merger reports it and merges nothing.
 
 Gate #1 (the idea merge) and gate #2 (spend) do not change in either mode.
 

@@ -48,7 +48,8 @@ class FakeApi:
         if "/environments" in path:
             if self.missing:
                 raise am.ApiError("GET x: Not Found (HTTP 404)")
-            return {"environments": [] if page2 else [{"name": n} for n in self.envs]}
+            return {"environments": [] if page2 else [
+                n if isinstance(n, dict) else {"name": n} for n in self.envs]}
         if "/files" in path:
             return [] if page2 else self.files
         if "/check-runs" in path:
@@ -178,6 +179,22 @@ class MergeAll(unittest.TestCase):
         self.assertEqual(merges, [])
         self.assertEqual(rows[0][1], "skipped")
         self.assertIn("x", rows[0][2])
+
+    def test_live_is_fine_only_while_the_owner_must_approve_it(self):
+        gated = {"name": "live", "protection_rules": [{"type": "required_reviewers"}]}
+        _, merges = self.run_merge(FakeApi(envs=["github-pages", gated]))
+        self.assertEqual(len(merges), 1)
+        for ungated in ({"name": "live"}, {"name": "live", "protection_rules": []},
+                        {"name": "live", "protection_rules": [{"type": "branch_policy"}]}):
+            with self.subTest(ungated):
+                rows, merges = self.run_merge(FakeApi(envs=[ungated]))
+                self.assertEqual(merges, [])
+                self.assertIn("no required reviewer", rows[0][2])
+
+    def test_a_reviewer_does_not_excuse_any_other_environment(self):
+        other = {"name": "x", "protection_rules": [{"type": "required_reviewers"}]}
+        _, merges = self.run_merge(FakeApi(envs=[other]))
+        self.assertEqual(merges, [])
 
     def test_standard_environments_are_fine(self):
         _, merges = self.run_merge(FakeApi(envs=["github-pages", "agent"]))

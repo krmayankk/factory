@@ -7,9 +7,10 @@ project code cannot change what merges it.
 
 A project is in auto mode when ALL hold:
   - its idea on main says `merge: auto` (which idea.py allows only with `cloud: none`);
-  - its environments are only the standard ones (ALLOWED_ENVIRONMENTS). Code merged to
-    main runs inside the project's workflows, so in a project with any other
-    environment an unreviewed merge could reach that environment's secrets.
+  - its environments are only the standard ones: ALLOWED_ENVIRONMENTS, and `live` while
+    it has a required reviewer. Code merged to main runs inside the project's
+    workflows, so in a project with any other environment an unreviewed merge could
+    reach that environment's secrets.
 
 In an auto project a pull request merges when ALL hold:
   - it targets main from a branch of the same repository, and is not a draft;
@@ -52,6 +53,9 @@ RULESET = "only admin merges"
 # github-pages: the Pages deployment login, no secrets. agent: the build agent's Claude
 # token, used by a workflow that runs the agent, not project code.
 ALLOWED_ENVIRONMENTS = frozenset({"github-pages", "agent"})
+# live: every project has it (gate #2). Allowed only while it has a required reviewer —
+# then a job that uses it waits for the owner, so no merge reaches it unapproved.
+GATED_ENVIRONMENT = "live"
 # Compared lowercase. Directories end with "/".
 PROTECTED = (".github/", ".factory/", "proposed-workflows/", "claude.md")
 PASSING = frozenset({"success", "skipped", "neutral"})
@@ -106,14 +110,25 @@ def idea_modes() -> dict[str, str]:
     return modes
 
 
-def extra_environments(environments: list[str]) -> list[str]:
-    return sorted(set(environments) - ALLOWED_ENVIRONMENTS)
+def extra_environments(environments: list[dict]) -> list[str]:
+    """Environments whose secrets merged code could reach without the owner."""
+    extra = []
+    for e in environments:
+        name = e.get("name", "?")
+        if name in ALLOWED_ENVIRONMENTS:
+            continue
+        gated = any(r.get("type") == "required_reviewers"
+                    for r in e.get("protection_rules") or [])
+        if name == GATED_ENVIRONMENT and gated:
+            continue
+        extra.append(name if name != GATED_ENVIRONMENT else f"{name} (no required reviewer)")
+    return sorted(extra)
 
 
 def project_mode(api, repo: str, declared: str) -> tuple[str, str]:
     """('auto' | 'manual' | 'absent', why). Auto needs the idea AND a secret-free repo."""
     try:
-        envs = [e["name"] for e in paged(api, f"repos/{repo}/environments", "environments")]
+        envs = paged(api, f"repos/{repo}/environments", "environments")
     except ApiError as e:
         if "Not Found" in str(e) or "HTTP 404" in str(e):
             return "absent", "repository does not exist"

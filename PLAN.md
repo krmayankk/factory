@@ -358,7 +358,8 @@ owner merging everything. `auto` is refused unless `cloud: none`. The key is rea
 `main` on every run, so editing it in a merged idea switches the project.
 
 **A project is in auto mode** when its idea says so **and** its only environments are
-`github-pages` and `agent`. Code merged to `main` runs inside the project's workflows,
+`github-pages`, `agent`, and `live` while `live` has a required reviewer (a job that
+uses it waits for the owner, so no merge reaches it unapproved). Code merged to `main` runs inside the project's workflows,
 with whatever secrets those jobs hold; a project with any other environment (for example
 `bookmark-digest`'s `x`) therefore stays manual whatever its idea says.
 

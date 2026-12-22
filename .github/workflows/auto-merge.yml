@@ -1,0 +1,97 @@
+name: auto-merge
+
+# Merge modes (PLAN.md F1.8, rule S2). In a project whose idea says `merge: auto`, pull
+# requests that pass every rule in scripts/automerge.py merge without the owner.
+# Everything here runs from this repository's main, so no project can change it.
+#
+#   look   every 10 minutes, with no secret: which pull requests qualify?
+#   merge  only when `look` found one: mint a contents-only token and merge them.
+#   rules  when ideas change, and daily: make each project's `only admin merges`
+#          ruleset name the factory App as a bypass actor iff the project is in auto mode.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+    - cron: "41 4 * * *"
+  push:
+    branches: [main]
+    paths: ["ideas/*.md", "scripts/automerge.py", "scripts/idea.py", ".github/workflows/auto-merge.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  rules:
+    if: github.event_name != 'schedule' || github.event.schedule == '41 4 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The App's private key exists only in this environment, deployable from main only.
+    environment: provision
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mint a one-hour token that can only administer repositories
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ vars.PROJECTS_OWNER }}
+          permission-administration: write
+      - name: Make each project's ruleset match its merge mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMIN_TOKEN: ${{ steps.token.outputs.token }}
+          OWNER: ${{ vars.PROJECTS_OWNER }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        run: python3 scripts/automerge.py rules --owner "$OWNER" --app-slug "$APP_SLUG"
+
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      candidates: ${{ steps.look.outputs.candidates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which pull requests qualify? (reads public data, merges nothing)
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ vars.PROJECTS_OWNER }}
+          APPROVER: ${{ vars.APPROVER }}
+        run: python3 scripts/automerge.py merge --owner "$OWNER" --approver "$APPROVER" --dry-run
+
+  merge:
+    needs: [rules, look]
+    # Runs after `rules` when it ran, and without it when it was skipped.
+    if: ${{ !cancelled() && needs.look.result == 'success' && needs.rules.result != 'failure' && needs.look.outputs.candidates != '0' && needs.look.outputs.candidates != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: provision
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mint a one-hour token that can only write contents
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ vars.PROJECTS_OWNER }}
+          permission-contents: write
+      # Every rule is checked again here: nothing from the `look` job is trusted.
+      - name: Check again, then merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.token.outputs.token }}
+          OWNER: ${{ vars.PROJECTS_OWNER }}
+          APPROVER: ${{ vars.APPROVER }}
+        run: python3 scripts/automerge.py merge --owner "$OWNER" --approver "$APPROVER"

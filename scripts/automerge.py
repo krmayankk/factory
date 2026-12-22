@@ -277,6 +277,15 @@ def sync_rules(api, admin_api, owner: str, app_id: int,
     return rows
 
 
+def app_id_from(given: str, slug: str, admin_api) -> int:
+    """The App id: the APP_ID variable when set, else looked up with the App's token."""
+    if given:
+        if not given.isdigit():
+            raise ApiError(f"APP_ID {given!r} is not a number")
+        return int(given)
+    return int(admin_api("GET", f"apps/{slug}")["id"])
+
+
 # ---- command line --------------------------------------------------------------------
 
 def report(title: str, head: tuple[str, str, str], rows: list[tuple[str, str, str]]) -> None:
@@ -308,7 +317,10 @@ def main(argv: list[str]) -> int:
             if not admin:
                 print("::error::ADMIN_TOKEN is not set")
                 return 1
-            app_id = gh("GET", f"apps/{a.app_slug}")["id"]
+            # The App's id is what a ruleset's bypass list names. This repository's own
+            # token may not look an App up; the App's token may look itself up.
+            app_id = app_id_from(os.environ.get("APP_ID", ""), a.app_slug,
+                                 lambda *x: gh(*x, token=admin))
             report("Merge mode per project", ("Project", "Mode", "Why"),
                    sync_rules(gh, lambda *x: gh(*x, token=admin), a.owner, app_id, modes))
             return 0

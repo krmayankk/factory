@@ -212,6 +212,19 @@ class Rules(unittest.TestCase):
         other = {"actor_id": 1, "actor_type": "Integration", "bypass_mode": "always"}
         self.assertIsNone(am.desired_bypass([self.ADMIN, other], self.APP, False))
 
+    def test_app_id_comes_from_the_variable_or_the_apps_own_token(self):
+        calls = []
+
+        def admin_api(method, path, body=None):
+            calls.append(path)
+            return {"id": self.APP}
+        self.assertEqual(am.app_id_from("77", "bot", admin_api), 77)
+        self.assertEqual(calls, [])
+        self.assertEqual(am.app_id_from("", "bot", admin_api), self.APP)
+        self.assertEqual(calls, ["apps/bot"])
+        with self.assertRaises(am.ApiError):
+            am.app_id_from("7; rm", "bot", admin_api)
+
     def test_sync_updates_only_the_bypass_list(self):
         api = FakeApi()
         rows = am.sync_rules(api, api, "labs", self.APP, {"spot": "auto"})

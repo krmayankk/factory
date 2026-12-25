@@ -10,7 +10,9 @@ merge: auto                # auto (cloud: none only) | manual — who merges pul
 Who has it, and what goes wrong today. One paragraph.
 
 ## Smallest useful version
-The least you could build that someone would actually use or learn from.
+The least you could build that someone would actually use or learn from. Say which
+toolkit parts it uses (page, `data`, `collect`, `think`, `publish`, notify — see
+CLAUDE.md) and name anything it needs that no part provides.
 
 ## How we'll know it works
 The runtime check — a command, a page that loads, a number that matches. "It

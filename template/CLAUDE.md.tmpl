@@ -30,6 +30,28 @@ and environment gates; this file explains them so agents work with them, not aro
 - Every cloud resource carries `Project={{NAME}}` and `Ephemeral=true` tags, and every
   live run ends in teardown that proves nothing tagged remains.
 
+## The toolkit — use it before writing anything of your own
+This repository already has working workflows. You use them by writing Makefile targets
+and files, never by writing a workflow (you cannot change `.github/` anyway).
+
+| To get this | Write |
+|---|---|
+| A page | `site/index.html` — `pages.yml` deploys it when `main` changes |
+| Fresh data on the page | a `data` target that writes into `site/` (no secret); set `"refresh_hours"` in `toolkit.json` to redeploy on a schedule |
+| A scheduled or on-demand job | a `collect` target that writes into `work/` (no secret); set `"pipeline_hours"` in `toolkit.json` |
+| Claude in that job | `prompts/think.md`. Claude can read and edit files in `work/` only and must write `work/result.json` |
+| A result from the job | a `publish` target that reads `work/` (it has `GH_TOKEN` for this repository's issues) |
+| An email to the owner | write `work/notify.md`, first line `# Title` — it is opened as an issue |
+
+- `toolkit.json` hours are whole numbers; `0` means "only when started by hand or by a
+  push". Start a run by hand from the Actions tab to test.
+- Treat `work/result.json` as untrusted in `publish`: validate it before using it.
+- Not available yet: storage between runs, pipeline output on the page, secrets of this
+  project's own. If the idea needs one, say so in the pull request and stop — it is
+  built in [factory](https://github.com/{{FACTORY_REPO}}/blob/main/CLAUDE.md) first.
+- If a shipped workflow or `.factory/toolkit.py` is wrong or missing an option, say so
+  in the pull request so it is fixed in factory for every project, not patched here.
+
 ## Workflows
 - Pin every action to a full commit SHA, declare `permissions:` at the top, never use
   `pull_request_target`. `.factory/check_workflows.py` enforces this in CI.

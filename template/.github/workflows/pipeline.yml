@@ -1,0 +1,156 @@
+name: pipeline
+
+# The factory toolkit's pipeline: collect -> think -> publish. A project switches it on
+# by writing Makefile targets and a prompt; it never needs to edit this file.
+#
+#   collect  `make collect` gathers input into work/. No AI, no secret.
+#   think    Claude (the owner's plan) reads work/ and writes work/result.json, guided by
+#            prompts/think.md. It can read and edit files in work/ only: no shell, no
+#            web, and this job runs none of the project's code. Skipped without a prompt.
+#   publish  `make publish` turns work/ into the result; work/notify.md, if written,
+#            is opened as an issue, which GitHub emails to the owner.
+#
+# Each job holds one credential at most, and jobs pass files, never commands: text
+# gathered from outside cannot run anything or reach a secret.
+#
+# Schedule: toolkit.json "pipeline_hours" (0 = only when started by hand).
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.due.outputs.due == 'true' && steps.collect.outputs.has == 'true' }}
+      think: ${{ steps.prompt.outputs.think }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: due
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 .factory/toolkit.py due pipeline_hours
+      - id: collect
+        run: python3 .factory/toolkit.py has-target collect
+      - id: prompt
+        run: |
+          if [ -s prompts/think.md ]; then echo think=true; else echo think=false; fi >> "$GITHUB_OUTPUT"
+
+  collect:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Collect into work/ (no AI, no secret)
+        run: |
+          mkdir -p work
+          make collect
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: collected
+          path: work
+          if-no-files-found: error
+          retention-days: 1
+
+  think:
+    needs: [gate, collect]
+    if: needs.gate.outputs.think == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The same Claude token as the build agent: one place to rotate it.
+    environment: agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collected
+          path: work
+      - name: Install Claude Code (no secrets in env)
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: Check the agent environment's secrets are set
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: python3 .factory/toolkit.py preflight agent CLAUDE_CODE_OAUTH_TOKEN
+      # Claude Code applies Edit rules to every file-writing tool, Write included, so
+      # writes are allowed with Edit(./**), confined to work/. Reads are confined the
+      # same way; no shell, no web.
+      - name: Think with Claude (read and write in work/ only, no Bash, no web)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          cd work
+          set +e
+          claude -p "$(cat ../prompts/think.md)" \
+            --max-turns 15 \
+            --allowedTools "Read(./**),Edit(./**)" \
+            --disallowedTools "Bash,WebFetch,WebSearch" \
+            --output-format json > ../claude-out.json
+          echo "claude exit code: $?"
+      - name: Fail if the token leaked into the output
+        if: always()
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && grep -rqF -- "$CLAUDE_CODE_OAUTH_TOKEN" work claude-out.json; then
+            echo "::error::token value found in output"
+            rm -rf work claude-out.json
+            exit 1
+          fi
+      - name: Report what Claude did, and require work/result.json
+        run: python3 .factory/toolkit.py llm-report claude-out.json work/result.json
+      # Only Claude's answer leaves this job; publish takes everything else from collect.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thought
+          path: work/result.json
+          retention-days: 1
+
+  publish:
+    needs: [gate, collect, think]
+    if: ${{ !cancelled() && needs.collect.result == 'success' && (needs.think.result == 'success' || needs.think.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collected
+          path: work
+      - if: needs.think.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: thought
+          path: work
+      - id: target
+        run: python3 .factory/toolkit.py has-target publish
+      - name: Publish from work/
+        if: steps.target.outputs.has == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make publish
+      - name: Tell the owner (work/notify.md becomes an issue)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .factory/toolkit.py notify work/notify.md

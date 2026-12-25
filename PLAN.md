@@ -55,8 +55,9 @@ send messages and approve.
 |---|---|---|
 | Publish this repo | `gh repo create krmayankk/factory --public --source . --push` — **done 2026-11-07** | the factory has to exist on GitHub before a cloud session can open it |
 | Projects organization | github.com/account/organizations/new, plan **Free** | the fence new projects live inside (see "Where projects live") |
-| Provisioner App | org → Settings → Developer settings → GitHub Apps → New. Webhook off. Repository permissions: Administration, Contents, Workflows, Environments, Pages = read & write; Metadata = read; nothing else. Installable only on this account. Install on the org, **All repositories**. Generate a private key. | the only identity that can create repos; short-lived tokens; one-click revoke |
+| Provisioner App | org → Settings → Developer settings → GitHub Apps → New. Webhook off. Repository permissions: Administration, Contents, Workflows, Environments, Pages, Issues, Secrets = read & write; Metadata = read; nothing else. (Issues and Secrets are for F1.2: opening the build issue and putting the agent's token into the new repo's `agent` environment.) Installable only on this account. Install on the org, **All repositories**. Generate a private key. | the only identity that can create repos; short-lived tokens; one-click revoke |
 | Wire the App into factory | environment `provision` (deployment branch `main` only) holding secret `FACTORY_APP_PRIVATE_KEY`; repo variables `FACTORY_APP_CLIENT_ID`, `PROJECTS_OWNER`, `APPROVER` | the key is usable only by a workflow running on `main` |
+| Build agent token (F1.2) | `claude setup-token` on a laptop → secret `CLAUDE_CODE_OAUTH_TOKEN` in the factory's `provision` environment | creation copies it into each new project's `agent` environment (deployable from `main` only), so the build starts on its own using your Claude plan; without it the build issue opens unlabelled |
 | Claude's GitHub access | Claude GitHub App: on the org **All repositories**; on the personal account **Only select repositories** (`factory`, plus existing projects you want agents on) | every new project is reachable at once; personal repos stay opt-in |
 | Your approvals are 2-factor | GitHub → Settings → Password and authentication → passkey or 2FA on | the two human gates are only as strong as your GitHub login |
 | No surprise Claude bill | claude.ai → Settings → Usage → paid extra usage **off** | plan limits become the hard stop |
@@ -69,7 +70,7 @@ send messages and approve.
 | Capture an idea | new session on `factory`; talk it through; "write it up as `ideas/<name>.md` and open a PR" | Claude app / desktop |
 | Refine an idea | comment on its PR, or keep talking in the same session | GitHub app / Claude app |
 | Start the project | merge the idea PR (gate #1) | GitHub app |
-| Build | new session on the project repo: "build per `ideas/<name>.md`, small PRs" | Claude app / desktop |
+| Build | automatic: merging the idea opens a "Build the smallest useful version" issue and the agent opens PRs. To steer it, comment `@claude …` on the issue or PR; to start it on any issue, add the `agent:build` label | GitHub app |
 | Spend money | approve the waiting `live` run (gate #2) | GitHub app |
 | Improve the factory itself | session on `factory`; describe the change; merge its PR | Claude app / desktop |
 
@@ -251,11 +252,32 @@ merge → play the preview → merge.**
 
 | Step | What happens automatically | Phase |
 |---|---|---|
-| Build starts on merge | Repo creation opens a "build the smallest useful version" issue; the Claude GitHub Action builds and opens a PR | F1.2 |
+| Build starts on merge | Repo creation opens a "build the smallest useful version" issue and labels it `agent:build`; the project's `agent.yml` runs the Claude GitHub Action, which builds and opens a PR. **Built** (see below) | F1.2 |
 | Agent fixes its own red CI | A failed check on an agent PR re-invokes the agent, a bounded number of times | F1.3 |
 | Preview + evidence on every PR | Playwright screenshot/short video and a playable preview link posted on the PR | F1.4 |
 | One status page | Every idea: stage, latest PR, preview, spend | F1.5 |
 | Guardrail reconciler | Hourly: every repo in the org has its guardrails, or is archived and reported — whoever created it | F1.6 |
+
+### F1.2 as built
+
+- **Start.** `create_project.sh` makes an `agent` environment (deployable from `main` only),
+  copies `CLAUDE_CODE_OAUTH_TOKEN` into it, opens the build issue, and adds the `agent:build`
+  label last; the label is what starts the run. Any failure here warns and leaves a fully
+  guarded repo with the issue open, so the build can be started by hand.
+- **Gate (S7).** A project's `agent.yml` first runs `.factory/agent_gate.py`: only the owner
+  and the factory bot named in `.factory/agent.json` can start it, and only by the label, an
+  `@claude` comment (on a pull request only if the agent or the owner wrote it, because the
+  agent runs that pull request's code), or a manual run. Event text reaches it through environment variables,
+  never a shell.
+- **Run (S2, S3, S6).** The Claude GitHub Action, on the owner's Claude plan, pushes as the
+  Claude GitHub App, which the `only admin merges` ruleset keeps from merging. One run per
+  repository at a time, 30 minutes and 60 turns at most, an explicit tool allowlist with
+  `gh pr merge`, `gh api`, `gh secret` and force pushes denied.
+- **Limit.** The Claude GitHub App cannot change files under `.github/workflows`, so the agent
+  writes any workflow it needs to `proposed-workflows/` and says so in its PR; the owner moves
+  it. A **builder** App with workflow write (below) would remove that step.
+- **Existing projects** (created before F1.2) get the same by a PR that adds `agent.yml`,
+  `.factory/agent_gate.py` and `.factory/agent.json`, plus the `agent` environment by hand.
 
 ### Safety rules for automation
 

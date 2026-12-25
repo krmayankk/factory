@@ -3,6 +3,8 @@
 #
 # Runs only inside .github/workflows/create-project.yml (environment `provision`, branch
 # main) with GH_TOKEN = a one-hour GitHub App installation token fenced to $OWNER.
+# Optional CLAUDE_CODE_OAUTH_TOKEN (from `provision`) is copied into the new repo's
+# `agent` environment so the build agent can start on its own (F1.2).
 # Every value used here comes from validated front matter (scripts/idea.py) or from
 # repository variables; nothing from the idea body reaches this shell.
 set -euo pipefail
@@ -10,6 +12,9 @@ set -euo pipefail
 idea="$1"
 : "${OWNER:?}" "${APPROVER:?}" "${GH_TOKEN:?}" "${FACTORY_REPO:?}" "${APP_SLUG:?}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# Both are rendered into the project's .factory/agent.json; keep them to login charset.
+[[ "$APPROVER" =~ ^[A-Za-z0-9-]+$ && "$APP_SLUG" =~ ^[a-z0-9-]+$ ]] ||
+  { echo "::error::APPROVER or APP_SLUG has unexpected characters"; exit 1; }
 
 name="$(python3 "$root/scripts/idea.py" field "$idea" name)"
 visibility="$(python3 "$root/scripts/idea.py" field "$idea" visibility)"
@@ -51,10 +56,12 @@ echo "::group::seed from template/"
 cp -R "$root/template/." "$work/"
 mkdir -p "$work/.factory"
 cp "$root/scripts/check_workflows.py" "$work/.factory/check_workflows.py"
+cp "$root/scripts/agent_gate.py" "$work/.factory/agent_gate.py"
 # Render *.tmpl. Substituted values are validated names and fixed URLs only.
 while IFS= read -r -d '' t; do
   sed -e "s|{{NAME}}|${name}|g" -e "s|{{OWNER}}|${OWNER}|g" \
       -e "s|{{IDEA_URL}}|${idea_url}|g" -e "s|{{FACTORY_REPO}}|${FACTORY_REPO}|g" -e "s|{{PAGES_URL}}|${pages_url}|g" \
+      -e "s|{{APPROVER}}|${APPROVER}|g" -e "s|{{APP_SLUG}}|${APP_SLUG}|g" \
       "$t" > "${t%.tmpl}"
   rm "$t"
 done < <(find "$work" -name '*.tmpl' -print0)
@@ -104,6 +111,46 @@ fi
 # The play link in the repo's About box, so it is one tap from the repo page.
 if ! gh api -X PATCH "repos/${repo}" -f homepage="${pages_url}" --silent; then
   echo "::warning::could not set the homepage link for ${repo}"
+fi
+echo "::endgroup::"
+
+# F1.2: start the build agent. Not a guardrail either: the repo is fully guarded by now,
+# so a failure here warns and leaves the build to be started by hand. The Claude token
+# goes only into an environment deployable from main (S3), and only once that policy
+# is in place; the build issue is labelled last, which is what starts the agent.
+echo "::group::build agent"
+# Environment `agent`, deployable from main only; the secret goes in only after that.
+setup_agent() {
+  gh api -X PUT "repos/${repo}/environments/agent" --silent --input - <<'JSON' || return 1
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+  gh api -X POST "repos/${repo}/environments/agent/deployment-branch-policies" \
+    -f name=main -f type=branch --silent || return 1
+  printf %s "$CLAUDE_CODE_OAUTH_TOKEN" |
+    gh secret set CLAUDE_CODE_OAUTH_TOKEN --env agent --repo "$repo" || return 1
+}
+agent_ready=0
+if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  echo "::warning::no CLAUDE_CODE_OAUTH_TOKEN in the provision environment; build not started"
+elif setup_agent; then
+  agent_ready=1
+else
+  echo "::warning::could not set up the agent environment for ${repo} (does the App have Environments and Secrets: write?)"
+fi
+if gh api -X POST "repos/${repo}/labels" -f name=agent:build -f color=5319e7 \
+     -f description="Starts the build agent" --silent &&
+   issue="$(gh api -X POST "repos/${repo}/issues" --jq .number \
+     -f title="Build the smallest useful version" \
+     -f body="Build the **Smallest useful version** from [the idea file](${idea_url}), in small pull requests. If it depends on outside services, start with a probe that proves each one works from a GitHub-hosted runner, as the idea's *How we'll know it works* says. Every PR needs the evidence CLAUDE.md asks for. The owner merges; the agent never does.")"; then
+  if [ "$agent_ready" -eq 1 ]; then
+    gh api -X POST "repos/${repo}/issues/${issue}/labels" -f 'labels[]=agent:build' --silent ||
+      echo "::warning::could not label issue #${issue}; label it agent:build to start the build"
+    echo "::notice::build agent starting on ${repo} issue #${issue}"
+  else
+    echo "::notice::build issue ${repo}#${issue} opened; add the agent secret, then label it agent:build"
+  fi
+else
+  echo "::warning::could not open the build issue for ${repo} (does the App have Issues: write?)"
 fi
 echo "::endgroup::"
 

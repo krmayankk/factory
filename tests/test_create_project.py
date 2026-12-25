@@ -45,7 +45,7 @@ FAKE_GH = textwrap.dedent("""\
     if [ -n "${FAIL_ON:-}" ] && [[ "$*" == *"$FAIL_ON"* ]]; then
       echo "simulated failure" >&2; exit 1
     fi
-    case "$*" in *--jq\\ .id*) echo 42 ;; esac
+    case "$*" in *--jq\\ .id*) echo 42 ;; *--jq\\ .number*) echo 7 ;; esac
     """)
 
 # A fake git: real git for everything local; `push` is logged and never leaves the
@@ -62,7 +62,7 @@ FAKE_GIT = textwrap.dedent("""\
 
 
 class CreateProjectAllOrNothing(unittest.TestCase):
-    def run_script(self, fail_on: str) -> tuple[int, list[str]]:
+    def run_script(self, fail_on: str, claude_token: str = "") -> tuple[int, list[str]]:
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
             (d / "bin").mkdir()
@@ -81,6 +81,7 @@ class CreateProjectAllOrNothing(unittest.TestCase):
                            GH_LOG=str(log), FAIL_ON=fail_on, OWNER="labs",
                            APPROVER="someone", GH_TOKEN="fake", FACTORY_REPO="me/factory",
                            APP_SLUG="factory-provisioner",
+                           CLAUDE_CODE_OAUTH_TOKEN=claude_token,
                            REAL_GIT=shutil.which("git"))
                 r = subprocess.run(["bash", str(ROOT / "scripts" / "create_project.sh"),
                                     str(idea)], env=env, capture_output=True, text=True)
@@ -131,6 +132,43 @@ class CreateProjectAllOrNothing(unittest.TestCase):
         code, calls = self.run_script(fail_on="ruleset-only-admin-merges")
         self.assertNotEqual(code, 0)
         self.assertIn("api -X PATCH repos/labs/spot-price-tracker -F archived=true --silent", calls)
+
+    # F1.2 — the build agent. None of these steps is a guardrail: failures warn and
+    # leave a guarded repo, never an archived one.
+    def test_agent_starts_with_token_secret_only_after_main_only_policy(self):
+        code, calls = self.run_script(fail_on="", claude_token="tok")
+        self.assertEqual(code, 0, calls)
+        env = calls.index("api -X PUT repos/labs/spot-price-tracker/environments/agent --silent --input -")
+        policy = next(i for i, c in enumerate(calls)
+                      if c.startswith("api -X POST repos/labs/spot-price-tracker/environments/agent/deployment-branch-policies"))
+        secret = calls.index("secret set CLAUDE_CODE_OAUTH_TOKEN --env agent --repo labs/spot-price-tracker")
+        issue = next(i for i, c in enumerate(calls) if c.startswith("api -X POST repos/labs/spot-price-tracker/issues --jq .number"))
+        label = calls.index("api -X POST repos/labs/spot-price-tracker/issues/7/labels -f labels[]=agent:build --silent")
+        self.assertLess(env, policy)
+        self.assertLess(policy, secret)
+        self.assertLess(secret, label)
+        self.assertLess(issue, label)
+        self.assertFalse(any("tok" in c.split() for c in calls), "token must not be on a command line")
+
+    def test_no_token_opens_issue_but_does_not_start_the_agent(self):
+        code, calls = self.run_script(fail_on="")
+        self.assertEqual(code, 0, calls)
+        self.assertFalse(any("environments/agent" in c or "secret set" in c for c in calls), calls)
+        self.assertTrue(any(c.startswith("api -X POST repos/labs/spot-price-tracker/issues --jq .number") for c in calls))
+        self.assertFalse(any("labels[]=agent:build" in c for c in calls), calls)
+
+    def test_agent_policy_failure_never_sets_the_secret_and_keeps_the_repo(self):
+        code, calls = self.run_script(fail_on="environments/agent/deployment-branch-policies",
+                                      claude_token="tok")
+        self.assertEqual(code, 0, calls)
+        self.assertFalse(any("secret set" in c for c in calls), calls)
+        self.assertFalse(any("labels[]=agent:build" in c for c in calls), calls)
+        self.assertFalse(any("archived=true" in c for c in calls), calls)
+
+    def test_issue_failure_warns_and_keeps_the_repo(self):
+        code, calls = self.run_script(fail_on="/issues", claude_token="tok")
+        self.assertEqual(code, 0, calls)
+        self.assertFalse(any("archived=true" in c for c in calls), calls)
 
 
 if __name__ == "__main__":

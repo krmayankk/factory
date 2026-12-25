@@ -7,6 +7,12 @@ SHELL := bash
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
+# Toolkit targets (see CLAUDE.md). Define only the ones the project uses; the shipped
+# workflows skip a target that is not here.
+#   data:     write fresh data into site/ before each deploy         (pages.yml)
+#   collect:  gather input into work/                                 (pipeline.yml)
+#   publish:  turn work/ — and Claude's work/result.json — into the result
+
 # Each target fails loudly until the project defines it: a silent pass would be a
 # gate that checks nothing.
 test: ## Project checks (CI's required gate)

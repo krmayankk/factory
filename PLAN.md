@@ -326,15 +326,27 @@ Parts are shipped in `template/` as reusable workflows and stdlib-Python scripts
 every new repository has them from its first commit. An idea names the parts it needs;
 creation wires only those.
 
-**Lift first — already written and working in a project (checked 2026-12-22):**
+**Built 2026-12-25 — lifted from the two built projects, shipped to every new one.**
+A project uses them by writing Makefile targets and files, never a workflow, which also
+removes the hand-off the build agent needed for workflow files. The table a session
+works from is in `CLAUDE.md`.
 
-| Part | What it gives a project | Where it exists today | What lifting it saves |
+| Part | What it gives a project | Lifted from | Lives in |
 |---|---|---|---|
-| `llm` | Claude on the owner's subscription: files in, files out, no shell, no web, no other secret in the job | `bookmark-digest` `digest.yml`, job `think` (about 60 lines; took three pull requests to get right) | the next AI project gets it in one `uses:` line instead of repeating that debugging |
-| `notify` | tell the owner by email, with no mail service: open an issue, close the previous one | both: `bookmark-digest` `bd/render.py`, `ticker-radar` `digest.yml` | written twice already |
-| `publish` | fetch data, then deploy a page, on push and on a schedule | `ticker-radar` `pages.yml`; the template's `pages.yml` has the deploy half only | scheduled data refresh by default |
-| `preflight` | fail fast, by name, when an environment's secrets are missing | `bookmark-digest` `digest.yml`, pasted twice | one step |
-| `policy` | workflow lint (pinned actions, explicit permissions) | `.factory/check_workflows.py`, identical copy in both projects | one copy, updated from the factory |
+| `llm` | Claude on the owner's subscription: reads and edits `work/` only, no shell, no web, no project code in the job; must write `work/result.json` | `bookmark-digest` `digest.yml`, job `think` | `template/.github/workflows/pipeline.yml`, job `think` |
+| `notify` | an email to the owner with no mail service: `work/notify.md` becomes an issue, the previous one is closed | `bookmark-digest` `bd/render.py`, `ticker-radar` `digest.yml` | `scripts/toolkit.py notify` |
+| `publish` | a `data` target runs before each deploy; `toolkit.json` sets a redeploy schedule | `ticker-radar` `pages.yml` | `template/.github/workflows/pages.yml` |
+| `preflight` | fail fast, by name, when an environment's secrets are missing | `bookmark-digest` `digest.yml` | `scripts/toolkit.py preflight` |
+| `policy` | workflow lint | already copied into every project | `.factory/check_workflows.py` |
+
+`pipeline.yml` (`collect` → `think` → `publish`) is the one new shape: `collect` and
+`publish` are the project's Makefile targets, with no secret; `think` holds only the
+Claude token and runs none of the project's code, so the auto-merge rule about secrets
+still holds. Schedules are hourly crons gated by `toolkit.json`, because a project
+cannot edit a cron line.
+
+Unit-tested and lint-clean, but **not yet run by any project**; existing projects keep
+their own workflows.
 
 **Not built until a project needs it** — no project uses these yet, so they are designs,
 not deliverables:

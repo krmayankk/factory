@@ -2,9 +2,15 @@ name: pages
 
 # Publishes site/ to GitHub Pages whenever main changes — for projects that have a
 # site/index.html. Projects without one skip both jobs. Free on public repositories.
+#
+# Fresh data without a server: if the Makefile has a `data` target, it runs before every
+# deploy (no secret) and writes into site/. Set toolkit.json "refresh_hours" to also
+# redeploy on a schedule; 0 means only when main changes.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -17,16 +23,28 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       has_site: ${{ steps.site.outputs.has_site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: due
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 .factory/toolkit.py due refresh_hours
       - id: site
+        env:
+          DUE: ${{ steps.due.outputs.due }}
         run: |
-          if [ -f site/index.html ]; then echo has_site=true; else echo has_site=false; fi >> "$GITHUB_OUTPUT"
+          if [ "$DUE" = true ] && [ -f site/index.html ]; then echo has_site=true; else echo has_site=false; fi >> "$GITHUB_OUTPUT"
+      - id: data
+        if: steps.site.outputs.has_site == 'true'
+        run: python3 .factory/toolkit.py has-target data
+      - name: Refresh data into site/ (no secret)
+        if: steps.site.outputs.has_site == 'true' && steps.data.outputs.has == 'true'
+        run: make data
       - if: steps.site.outputs.has_site == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - if: steps.site.outputs.has_site == 'true'

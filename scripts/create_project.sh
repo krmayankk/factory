@@ -57,6 +57,7 @@ cp -R "$root/template/." "$work/"
 mkdir -p "$work/.factory"
 cp "$root/scripts/check_workflows.py" "$work/.factory/check_workflows.py"
 cp "$root/scripts/agent_gate.py" "$work/.factory/agent_gate.py"
+cp "$root/scripts/toolkit.py" "$work/.factory/toolkit.py"
 # Render *.tmpl. Substituted values are validated names and fixed URLs only.
 while IFS= read -r -d '' t; do
   sed -e "s|{{NAME}}|${name}|g" -e "s|{{OWNER}}|${OWNER}|g" \

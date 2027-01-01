@@ -39,6 +39,11 @@ jobs:
       - name: Validate every idea
         run: python3 scripts/idea.py validate
 
+      # Every merged idea becomes a repository, so the README lists them all; an idea PR
+      # must update the index in the same PR (make index).
+      - name: README project index is current
+        run: python3 scripts/index.py --check
+
       - name: Added ideas must not collide with existing repositories
         if: github.event_name == 'pull_request'
         env:

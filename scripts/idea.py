@@ -27,7 +27,9 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
 FIELDS = ("name", "visibility", "cloud", "monthly_cap_usd")
 # Optional keys and what an idea that omits them means. `merge` absent is `manual`, so
 # an idea written before merge modes existed keeps the owner merging everything.
-OPTIONAL = {"merge": "manual"}
+# `summary` absent means the README index falls back to the Problem's first sentence.
+OPTIONAL = {"merge": "manual", "summary": ""}
+SUMMARY_MAX = 120
 # The thinking an idea must show before any agent builds it. Each is a `## ` heading
 # with at least a sentence under it.
 SECTIONS = ("Problem", "Smallest useful version", "How we'll know it works", "Cost",
@@ -140,6 +142,14 @@ def validate(path: pathlib.Path, cfg: dict) -> list[str]:
         elif merge == "auto" and cloud != "none":
             errors.append("merge: auto needs cloud: none — a project that can spend "
                           "keeps the owner merging (PLAN.md, merge modes)")
+
+    summary = fields.get("summary")
+    if summary is not None:
+        # One plain-text line for the README's project index: no markup, links or pipes.
+        if not summary or len(summary) > SUMMARY_MAX:
+            errors.append(f"summary must be 1-{SUMMARY_MAX} characters")
+        elif re.search(r"[<>|`\[\]]|https?://", summary):
+            errors.append("summary must be plain text: no <, >, |, `, [, ] or links")
 
     errors.extend(check_sections(body))
     return [f"{path}: {e}" for e in errors]

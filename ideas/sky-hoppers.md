@@ -4,6 +4,7 @@ visibility: public         # public (private needs the org on Team — see PLAN.
 cloud: none                # none | aws
 monthly_cap_usd: 0         # 0 when cloud: none; never above the account cap
 merge: auto                # auto (cloud: none only) | manual — who merges pull requests
+summary: An original, free browser platform game: hop across moving sky bridges, playable on a phone
 ---
 
 ## Problem
